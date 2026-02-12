@@ -155,7 +155,7 @@ PyInstaller を使用して単一 EXE ファイルを生成できます。
 pip install pyinstaller
 
 # EXE をビルド（不要パッケージ除外で軽量化）
-pyinstaller --onefile --windowed --name "Harry Command Assistant" --icon beagle_icon.ico --exclude-module torch --exclude-module torchvision --exclude-module scipy --exclude-module numpy --exclude-module pandas --exclude-module matplotlib --exclude-module PIL --exclude-module cv2 --exclude-module sympy --exclude-module lxml --exclude-module openpyxl --exclude-module sqlalchemy --exclude-module pyarrow --exclude-module transformers --exclude-module datasets --exclude-module onnxruntime --exclude-module imageio --exclude-module yt_dlp --exclude-module pydantic --exclude-module uvicorn --exclude-module Crypto --exclude-module pygments --exclude-module jinja2 --exclude-module pdfminer --exclude-module pypdfium2 --noconfirm main.py
+pyinstaller --onefile --windowed --name "Harry Command Assistant" --icon beagle_icon.ico --exclude-module torch --exclude-module torchvision --exclude-module scipy --exclude-module numpy --exclude-module pandas --exclude-module matplotlib --exclude-module PIL --exclude-module cv2 --exclude-module sympy --exclude-module lxml --exclude-module openpyxl --exclude-module sqlalchemy --exclude-module pyarrow --exclude-module transformers --exclude-module datasets --exclude-module onnxruntime --exclude-module imageio --exclude-module yt_dlp --exclude-module uvicorn --exclude-module Crypto --exclude-module pygments --exclude-module jinja2 --exclude-module pdfminer --exclude-module pypdfium2 --noconfirm main.py
 ```
 
 生成先: `dist/Harry Command Assistant.exe`
