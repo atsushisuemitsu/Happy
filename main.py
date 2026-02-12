@@ -934,7 +934,10 @@ search_query = "検索したいキーワード"
             else:
                 raise Exception("APIが初期化されていません")
             self.add_to_chat(f"アシスタント: {assistant_response}")
-            
+
+            # レスポンスからpip installが必要なライブラリを検出して自動インストール
+            self.auto_install_from_response(assistant_response)
+
             # コマンド部分を抽出
             command = self.extract_command(assistant_response)
             if command:
@@ -1101,7 +1104,10 @@ search_query = "検索したいキーワード"
             else:
                 raise Exception("APIが初期化されていません")
             self.add_to_chat(f"アシスタント: {assistant_response}")
-            
+
+            # レスポンスからpip installが必要なライブラリを検出して自動インストール
+            self.auto_install_from_response(assistant_response)
+
             # コマンド部分を抽出
             command = self.extract_command(assistant_response)
             if command:
@@ -1358,6 +1364,135 @@ search_query = "検索したいキーワード"
         command_lower = command.lower()
         return any(re.search(pattern, command_lower) for pattern in dangerous_patterns)
     
+    def auto_install_from_response(self, response):
+        """AIレスポンスからpip install指示やコメント内のライブラリ要件を検出して自動インストール"""
+        libs_to_install = set()
+
+        # パターン1: pip install行を検出
+        for line in response.split('\n'):
+            stripped = line.strip().lstrip('$').strip()
+            match = re.match(r'pip\s+install\s+(.+)', stripped, re.IGNORECASE)
+            if match:
+                for pkg in match.group(1).split():
+                    if not pkg.startswith('-'):
+                        libs_to_install.add(pkg)
+
+        # パターン2: コメント内の「〇〇が必要」「〇〇ライブラリ」を検出
+        # 例: "# requests, beautifulsoup4が必要です"
+        # 例: "このコードを実行するには、`psutil`ライブラリが必要です"
+        need_patterns = [
+            r'`(\w[\w-]*)`\s*(?:ライブラリ|モジュール|パッケージ)?\s*(?:が|の)\s*(?:必要|インストール)',
+            r'(\w[\w-]*)\s*(?:ライブラリ|モジュール|パッケージ)\s*(?:が|の)\s*(?:必要|インストール)',
+        ]
+        for pattern in need_patterns:
+            for match in re.finditer(pattern, response):
+                libs_to_install.add(match.group(1))
+
+        # パターン3: コードブロック内のimportから不足を検出
+        code_imports = set()
+        in_code = False
+        for line in response.split('\n'):
+            stripped = line.strip()
+            if stripped.startswith('```'):
+                in_code = not in_code
+                continue
+            if in_code:
+                if stripped.startswith('import '):
+                    parts = stripped.split()
+                    if len(parts) >= 2:
+                        code_imports.add(parts[1].split('.')[0].split(',')[0])
+                elif stripped.startswith('from ') and ' import ' in stripped:
+                    parts = stripped.split()
+                    if len(parts) >= 2:
+                        code_imports.add(parts[1].split('.')[0])
+
+        # 標準ライブラリを除外
+        standard_libs = {
+            'os', 'sys', 'json', 'time', 'datetime', 'random', 'math', 'urllib',
+            'http', 'subprocess', 'threading', 'multiprocessing', 'collections',
+            'itertools', 'functools', 'operator', 're', 'string', 'io', 'pathlib',
+            'tempfile', 'shutil', 'glob', 'csv', 'xml', 'html', 'email', 'base64',
+            'hashlib', 'hmac', 'uuid', 'pickle', 'copy', 'pprint', 'textwrap',
+            'unicodedata', 'locale', 'calendar', 'zoneinfo', 'argparse', 'logging',
+            'getpass', 'curses', 'platform', 'stat', 'filecmp',
+            'tkinter', 'sqlite3', 'dbm', 'marshal', 'shelve', 'socket', 'ssl',
+            'asyncio', 'concurrent', 'queue', 'sched', 'contextvars', 'abc',
+            'types', 'weakref', 'gc', 'inspect', 'site', 'warnings', 'traceback',
+            'webbrowser', 'struct', 'ctypes', 'typing', 'enum', 'dataclasses',
+        }
+
+        # import名→pipパッケージ名のマッピング
+        pip_name_map = {
+            'bs4': 'beautifulsoup4',
+            'cv2': 'opencv-python',
+            'PIL': 'Pillow',
+            'sklearn': 'scikit-learn',
+            'yaml': 'pyyaml',
+            'gi': 'pygobject',
+        }
+
+        # コードのimportで不足しているものも追加
+        for lib in code_imports:
+            if lib not in standard_libs:
+                try:
+                    __import__(lib)
+                except ImportError:
+                    libs_to_install.add(pip_name_map.get(lib, lib))
+
+        # 明示的に検出されたライブラリも不足チェック
+        checked_libs = set()
+        for lib in list(libs_to_install):
+            import_name = lib
+            # pipパッケージ名→import名の逆引き
+            for imp_name, pip_name in pip_name_map.items():
+                if pip_name == lib:
+                    import_name = imp_name
+                    break
+            try:
+                __import__(import_name)
+                checked_libs.add(lib)  # インストール済み
+            except ImportError:
+                pass
+
+        libs_to_install -= checked_libs
+        libs_to_install -= standard_libs
+
+        if not libs_to_install:
+            return
+
+        # 自動インストール実行
+        self.add_to_chat(f"不足ライブラリを検出: {', '.join(libs_to_install)}")
+        self.add_to_chat("自動インストールを実行します...")
+
+        python_exe = self._get_python_executable() or sys.executable or "python"
+        all_success = True
+        for lib in libs_to_install:
+            try:
+                self.add_to_chat(f"pip install {lib} を実行中...")
+                result = subprocess.run(
+                    [python_exe, "-m", "pip", "install", lib],
+                    capture_output=True, text=True, timeout=120
+                )
+                if result.returncode == 0:
+                    self.add_to_chat(f"✓ {lib} のインストール完了")
+                else:
+                    # --break-system-packages付きでリトライ
+                    result2 = subprocess.run(
+                        [python_exe, "-m", "pip", "install", "--break-system-packages", lib],
+                        capture_output=True, text=True, timeout=120
+                    )
+                    if result2.returncode == 0:
+                        self.add_to_chat(f"✓ {lib} のインストール完了")
+                    else:
+                        self.add_to_chat(f"✗ {lib} のインストール失敗: {result2.stderr[:200]}")
+                        all_success = False
+            except Exception as e:
+                self.add_to_chat(f"✗ {lib} のインストールエラー: {str(e)}")
+                all_success = False
+
+        if all_success:
+            self.add_to_chat("全ライブラリのインストールが完了しました")
+
     def check_and_install_missing_libraries(self, command):
         """Pythonスクリプト内のimport文を解析し、不足ライブラリを自動インストール"""
         # Pythonコードかどうかをより詳細に判定
