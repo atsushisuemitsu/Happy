@@ -144,6 +144,39 @@ harry
 - `history_file`: 履歴保存ファイル名
 - `max_history`: 保存する履歴の最大数
 
+## EXE ビルド（Windows配布用）
+
+PyInstaller を使用して単一 EXE ファイルを生成できます。
+
+### ビルド手順
+
+```bash
+# PyInstaller をインストール
+pip install pyinstaller
+
+# EXE をビルド（不要パッケージ除外で軽量化）
+pyinstaller --onefile --windowed --name "Harry Command Assistant" --icon beagle_icon.ico --exclude-module torch --exclude-module torchvision --exclude-module scipy --exclude-module numpy --exclude-module pandas --exclude-module matplotlib --exclude-module PIL --exclude-module cv2 --exclude-module sympy --exclude-module lxml --exclude-module openpyxl --exclude-module sqlalchemy --exclude-module pyarrow --exclude-module transformers --exclude-module datasets --exclude-module onnxruntime --exclude-module imageio --exclude-module yt_dlp --exclude-module pydantic --exclude-module uvicorn --exclude-module Crypto --exclude-module pygments --exclude-module jinja2 --exclude-module pdfminer --exclude-module pypdfium2 --noconfirm main.py
+```
+
+生成先: `dist/Harry Command Assistant.exe`
+
+### 配布方法
+
+EXE と同じフォルダに `config.json` を配置してから実行してください。
+`script_cache/` と `command_history.json` は実行時に自動生成されます。
+
+```
+配布フォルダ/
+├── Harry Command Assistant.exe
+└── config.json  ← ユーザーが用意
+```
+
+### 注意
+
+- `config.json` は API キーを含むため EXE にバンドルされません
+- `--exclude-module` オプションは、ビルド環境にインストールされている不要パッケージを除外するためのものです。環境に応じて調整してください
+- `build/` と `dist/` は `.gitignore` 対象です
+
 ## 注意事項
 
 - OpenRouter APIまたはOpenAI APIキーが必要です
