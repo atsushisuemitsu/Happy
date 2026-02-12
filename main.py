@@ -485,6 +485,15 @@ class CommandAssistantApp:
                 
         return None
     
+    def _get_python_executable(self):
+        """PyInstallerバンドル時でも正しいPython実行パスを返す"""
+        if getattr(sys, 'frozen', False):
+            # PyInstallerバンドル環境: sys.executableはEXE自体を指すため使えない
+            import shutil
+            python_path = shutil.which('python') or shutil.which('python3')
+            return python_path  # PATHにPythonがなければNone
+        return sys.executable
+
     def execute_script_with_retry_loop(self, script_path, user_input):
         """スクリプトを実行し、エラー時はAPIに修正を依頼してリトライする"""
         # 初回のみライブラリチェック
@@ -498,6 +507,11 @@ class CommandAssistantApp:
             self.add_to_chat(f"スクリプト読み込みエラー: {str(e)}")
             return
 
+        python_exe = self._get_python_executable()
+        if not python_exe:
+            self.add_to_chat("エラー: システムにPythonが見つかりません。PATHにpythonを追加してください。")
+            return
+
         for attempt in range(1, self.max_fix_attempts + 1):
             self.root.update()
 
@@ -506,12 +520,12 @@ class CommandAssistantApp:
                 self.add_to_chat(f"スクリプトを実行中... (試行 {attempt}/{self.max_fix_attempts})")
                 if platform.system() == "Windows":
                     result = subprocess.run(
-                        [sys.executable, script_path],
+                        [python_exe, script_path],
                         capture_output=True, text=True, encoding='utf-8'
                     )
                 else:
                     result = subprocess.run(
-                        [sys.executable, script_path],
+                        [python_exe, script_path],
                         capture_output=True, text=True
                     )
             except Exception as e:
@@ -1472,7 +1486,7 @@ search_query = "検索したいキーワード"
                     self.add_to_chat(f"pip経由で {lib} をインストール中...")
                     # --break-system-packagesフラグを使用
                     install_result = subprocess.run(
-                        [sys.executable, "-m", "pip", "install", "--break-system-packages", lib],
+                        [self._get_python_executable() or "python", "-m", "pip", "install", "--break-system-packages", lib],
                         capture_output=True,
                         text=True
                     )
@@ -1578,7 +1592,7 @@ search_query = "検索したいキーワード"
                     with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False, encoding='utf-8') as f:
                         f.write(command)
                         temp_file = f.name
-                    result = subprocess.run([sys.executable, temp_file], capture_output=True, text=True, encoding='utf-8')
+                    result = subprocess.run([self._get_python_executable() or "python", temp_file], capture_output=True, text=True, encoding='utf-8')
                     output = f"実行結果:\n{result.stdout}"
                     if result.stderr:
                         output += f"\nエラー:\n{result.stderr}"
