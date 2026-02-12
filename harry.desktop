@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Harry Command Assistant
+Comment=ChatGPT-style command assistant for Python/PowerShell execution
+Exec=/home/suemitsu/APPLI/program/Harry/run_harry.sh
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;Utility;
+StartupNotify=true
+Path=/home/suemitsu/APPLI/program/Harry/

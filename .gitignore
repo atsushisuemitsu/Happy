@@ -1,0 +1,37 @@
+# API keys and secrets
+config.json
+OpenRouter.env
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+
+# Build artifacts
+build/
+dist/
+*.spec
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+nul
+Thumbs.db
+.DS_Store
+
+# Release directories
+Harry_Release/
+Harry_Auto_Execute_Release/
+Harry_Final_Release/
+Harry_Final_Fixed_Release/
+Harry_Task_Focused_Release/
+
+# Cache
+script_cache/
+script_cache.json
+command_history.json
