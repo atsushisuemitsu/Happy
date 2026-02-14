@@ -52,13 +52,37 @@ class CommandAssistantApp:
         
     def load_config(self):
         """設定ファイルを読み込み"""
+        # EXE実行時はEXEのディレクトリを基準にする
+        if getattr(sys, 'frozen', False):
+            app_dir = os.path.dirname(sys.executable)
+        else:
+            app_dir = os.path.dirname(os.path.abspath(__file__))
+        self.app_dir = app_dir
+        config_path = os.path.join(app_dir, 'config.json')
+
         try:
-            with open('config.json', 'r', encoding='utf-8') as f:
+            with open(config_path, 'r', encoding='utf-8') as f:
                 self.config = json.load(f)
         except FileNotFoundError:
-            messagebox.showerror("エラー", "config.jsonファイルが見つかりません")
-            self.root.quit()
-    
+            messagebox.showerror("エラー", f"config.jsonファイルが見つかりません\n検索パス: {config_path}")
+            self.config = {}
+            self.root.destroy()
+            sys.exit(1)
+
+        # OpenRouter エンドポイントの自動修正
+        endpoint = self.config.get("OPENROUTER_API_ENDPOINT", "")
+        correct_endpoint = "https://openrouter.ai/api/v1/chat/completions"
+        if endpoint and endpoint != correct_endpoint:
+            # よくある間違いパターンを修正
+            if "openrouter.ai" in endpoint and "/chat/completions" in endpoint:
+                self.config["OPENROUTER_API_ENDPOINT"] = correct_endpoint
+                logging.info(f"OpenRouterエンドポイントを自動修正: {endpoint} → {correct_endpoint}")
+                try:
+                    with open(config_path, 'w', encoding='utf-8') as f:
+                        json.dump(self.config, f, ensure_ascii=False, indent=2)
+                except Exception as e:
+                    logging.warning(f"config.json自動保存に失敗: {e}")
+
     def init_openai(self):
         """OpenAI/OpenRouter APIクライアントを初期化"""
         try:
@@ -125,7 +149,7 @@ class CommandAssistantApp:
             "model": model,
             "messages": messages,
             "temperature": self.config.get("temperature", 0.7),
-            "max_tokens": self.config.get("max_tokens", 1000)
+            "max_tokens": self.config.get("max_tokens", 2000)
         }
         
         for attempt in range(max_retries):
@@ -213,8 +237,8 @@ class CommandAssistantApp:
     
     def init_script_cache(self):
         """スクリプトキャッシュシステムを初期化"""
-        self.script_cache_dir = "script_cache"
-        self.script_cache_file = "script_cache.json"
+        self.script_cache_dir = os.path.join(self.app_dir, "script_cache")
+        self.script_cache_file = os.path.join(self.app_dir, "script_cache.json")
         
         # キャッシュディレクトリを作成
         if not os.path.exists(self.script_cache_dir):
@@ -384,6 +408,72 @@ class CommandAssistantApp:
             logging.error(f"システム情報フォーマットエラー: {e}")
             return f"OS: {platform.system()} | Python: {sys.version.split()[0]}"
     
+    def _build_system_prompt(self, mode="create"):
+        """AIへのシステムプロンプトを構築する。
+
+        Args:
+            mode: "create" = 初回コード生成, "fix" = エラー修正ループ
+        """
+        pkg_managers = ', '.join(self.system_info.get('package_managers', ['pip']))
+
+        if mode == "create":
+            return f"""あなたはPythonスクリプト生成アシスタントです。ユーザーの要求を「設計→実装」の流れで応答してください。
+
+## 実行環境
+{self.system_info_formatted}
+パッケージマネージャー: {pkg_managers}
+
+## 応答フォーマット
+
+### 1. 設計（3-5行）
+- 処理の流れを箇条書き
+- 使用ライブラリとその理由
+- ファイル操作・削除など破壊的処理がある場合: 安全策（dry-run、バックアップ、確認プロンプト等）を明記
+
+### 2. 実装（単一の ```python``` ブロック）
+コードは以下のルールに従うこと:
+- `def main():` で処理をまとめ、`if __name__ == "__main__": main()` で呼び出す
+- 処理結果・進捗は必ず `print()` で出力する（GUIなし環境で実行されるため）
+- 標準ライブラリを優先し、外部ライブラリが必要な場合はコメント先頭行に `# 必要ライブラリ: requests, beautifulsoup4` のように記載
+- pipコマンドやBashコマンドをコード内に含めない
+- `input()` は絶対に使わない（subprocess経由で実行されるためstdinがない。確認なしで即実行すること）
+- GUIウィンドウや設定画面を開く場合は `subprocess.Popen()` を使う（`subprocess.run()` だとウィンドウが表示されないことがある）
+- Windows設定画面の例: `subprocess.Popen("rundll32.exe sysdm.cpl,EditEnvironmentVariables")` や `subprocess.Popen("SystemPropertiesAdvanced.exe")`
+- ブラウザを開く場合は `import webbrowser; webbrowser.open(url)` を使う
+- ```python``` ブロックは必ず1つだけにする
+
+## ウェブ検索URL
+- Google検索: https://www.google.com/search?q=キーワード
+- Amazon検索: https://www.amazon.co.jp/s?k=キーワード
+  オプション: &emi=AN1VRQENFRJNS (直販のみ) | &pct-off=20- (20%以上割引) | &pct-off=20-50 (20-50%割引) | &low-price=3000 | &high-price=5000 | &s=popularity-rank (人気順) | &s=price-asc-rank (価格安順) | &s=price-desc-rank (価格高順) | &s=review-rank (レビュー順) | &sort=-releasedate (新しい順)
+
+## 環境固有の考慮事項
+- Windows環境: パス区切り文字にos.path.joinを使用、文字コードはutf-8を明示
+- Linux環境: パッケージマネージャーに応じたライブラリ使用
+- macOS環境: Homebrew等のパッケージマネージャー対応"""
+
+        else:  # mode == "fix"
+            return f"""あなたはPythonスクリプトのエラー修正専門アシスタントです。
+
+## 実行環境
+{self.system_info_formatted}
+パッケージマネージャー: {pkg_managers}
+
+## 応答フォーマット（厳守）
+
+### 1. エラー原因（1-3行）
+何が原因でエラーが発生したかを簡潔に説明。
+
+### 2. 修正方針（箇条書き）
+- 各修正点と、なぜその修正が必要かを記載
+
+### 3. 修正版コード（単一の ```python``` ブロック）
+- 部分修正ではなく、**完全な修正版スクリプト**を提供すること
+- `def main():` + `if __name__ == "__main__": main()` 構造を維持
+- 処理結果は必ず `print()` で出力
+- `input()` は絶対に使わない（subprocess経由で実行されるためstdinがない）
+- ```python``` ブロックは必ず1つだけにする"""
+
     def save_script_cache(self):
         """スクリプトキャッシュデータを保存"""
         try:
@@ -469,20 +559,32 @@ class CommandAssistantApp:
         if script_hash in self.script_cache:
             cache_data = self.script_cache[script_hash]
             script_path = cache_data['script_path']
-            
+
             # ファイルが存在するかチェック
             if os.path.exists(script_path):
+                # スクリプト内容を検証（input()を含むスクリプトは再生成）
+                try:
+                    with open(script_path, 'r', encoding='utf-8') as f:
+                        content = f.read()
+                    if re.search(r'\binput\s*\(', content):
+                        logging.info(f"キャッシュスクリプトにinput()が含まれているため再生成: {script_path}")
+                        del self.script_cache[script_hash]
+                        self.save_script_cache()
+                        return None
+                except Exception:
+                    pass
+
                 # 使用回数を増加
                 self.script_cache[script_hash]['usage_count'] += 1
                 self.save_script_cache()
-                
+
                 logging.info(f"キャッシュからスクリプトを取得: {script_path}")
                 return script_path
             else:
                 # ファイルが存在しない場合はキャッシュから削除
                 del self.script_cache[script_hash]
                 self.save_script_cache()
-                
+
         return None
     
     def _get_python_executable(self):
@@ -518,16 +620,18 @@ class CommandAssistantApp:
             # スクリプト実行
             try:
                 self.add_to_chat(f"スクリプトを実行中... (試行 {attempt}/{self.max_fix_attempts})")
+                run_kwargs = {
+                    "stdout": subprocess.PIPE,
+                    "stderr": subprocess.PIPE,
+                    "stdin": subprocess.DEVNULL,
+                    "text": True,
+                    "timeout": 120,
+                }
                 if platform.system() == "Windows":
-                    result = subprocess.run(
-                        [python_exe, script_path],
-                        capture_output=True, text=True, encoding='utf-8'
-                    )
-                else:
-                    result = subprocess.run(
-                        [python_exe, script_path],
-                        capture_output=True, text=True
-                    )
+                    run_kwargs["encoding"] = "utf-8"
+                    # GUI子プロセス（設定画面等）が正しく表示されるよう新コンソールグループを作成
+                    run_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+                result = subprocess.run([python_exe, script_path], **run_kwargs)
             except Exception as e:
                 self.add_to_chat(f"スクリプト実行例外: {str(e)}")
                 return
@@ -542,8 +646,15 @@ class CommandAssistantApp:
                     self.add_to_chat(f"スクリプトは {attempt} 回目の試行で正常に実行されました。キャッシュを更新済みです。")
                 return
 
-            # エラー発生
-            error_output = result.stderr or "(stderr空)"
+            # エラー発生 — stderrが空の場合はstdout・returncodeも含めて報告
+            error_output = result.stderr.strip() if result.stderr else ""
+            if not error_output:
+                parts = [f"returncode={result.returncode}"]
+                if result.stdout and result.stdout.strip():
+                    parts.append(f"stdout: {result.stdout.strip()[-500:]}")
+                else:
+                    parts.append("stdout: (空)")
+                error_output = "stderrが空です。" + " | ".join(parts)
             self.add_to_chat(f"実行エラー (試行 {attempt}/{self.max_fix_attempts}):\n{error_output}")
 
             if attempt >= self.max_fix_attempts:
@@ -592,7 +703,8 @@ class CommandAssistantApp:
     def load_history(self):
         """履歴データを読み込み"""
         try:
-            with open(self.config['history_file'], 'r', encoding='utf-8') as f:
+            history_file = os.path.join(self.app_dir, self.config.get('history_file', 'command_history.json'))
+            with open(history_file, 'r', encoding='utf-8') as f:
                 data = json.load(f)
                 self.command_history = data.get('commands', [])
                 self.usage_count = defaultdict(int, data.get('usage_count', {}))
@@ -603,10 +715,11 @@ class CommandAssistantApp:
     def save_history(self):
         """履歴データを保存"""
         data = {
-            'commands': self.command_history[-self.config['max_history']:],
+            'commands': self.command_history[-self.config.get('max_history', 100):],
             'usage_count': dict(self.usage_count)
         }
-        with open(self.config['history_file'], 'w', encoding='utf-8') as f:
+        history_file = os.path.join(self.app_dir, self.config.get('history_file', 'command_history.json'))
+        with open(history_file, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
     
     def create_widgets(self):
@@ -854,61 +967,7 @@ class CommandAssistantApp:
         
         try:
             # システムプロンプト
-            system_prompt = f"""あなたは以下の環境向けのコマンド生成アシスタントです。
-
-**実行環境情報:**
-{self.system_info_formatted}
-
-ユーザーの要求に対して、この環境で実行できるPythonまたはPowerShellのスクリプトを生成してください。
-
-**重要な指示:**
-- ウェブ検索や外部サイトアクセスには、Pythonのwebbrowserモジュールやrequestsライブラリを使用してください
-- Google検索: https://www.google.com/search?q=検索キーワード
-- Amazon検索: https://www.amazon.co.jp/s?k=検索キーワード
-  追加オプション:
-  ・ Amazon直販のみ: &emi=AN1VRQENFRJNS
-  ・ 在庫あり: &sort=-salesrank
-  ・ 20%以上割引: &pct-off=20-
-  ・ 20-50%割引: &pct-off=20-50
-  ・ 3000円以上: &low-price=3000
-  ・ 5000円以下: &high-price=5000
-  ・ 価格帯指定: &low-price=3000&high-price=5000
-  ・ 人気順: &s=popularity-rank
-  ・ 価格安順: &s=price-asc-rank
-  ・ 価格高順: &s=price-desc-rank
-  ・ レビュー高評価順: &s=review-rank
-  ・ 新しい順: &sort=-releasedate
-- ファイル操作、データ処理、システム管理タスクに適したスクリプトを生成してください
-- 実行環境に応じた最適なコマンドやライブラリを選択してください
-- 実行不可能な要求の場合は、代替手段を提案してください
-- **必ずPythonコードのみを生成し、pipコマンドやBashコマンドを含めないでください**
-- ライブラリが必要な場合は、コメントで記載してください
-
-**環境固有の考慮事項:**
-- Linux環境: apt, yum等のパッケージマネージャーに応じたライブラリ使用
-- Windows環境: Windows固有のパス区切り文字やコマンドプロンプト対応
-- macOS環境: Homebrew等のパッケージマネージャー対応
-- パッケージマネージャー: {', '.join(self.system_info.get('package_managers', ['pip']))}
-
-以下の形式で応答してください：
-1. 簡潔な説明
-2. 実行可能なPythonコード（```pythonで囲む）
-3. 必要に応じて注意事項
-
-**コード生成例:**
-```python
-# requests, beautifulsoup4が必要です
-import requests
-from bs4 import BeautifulSoup
-
-search_query = "検索したいキーワード"
-# 実際の処理コード
-```
-
-**禁止事項:**
-- pipコマンドをコード内に含めない
-- Bashコマンドをコード内に含めない
-- 実行できないコマンドを含めない"""
+            system_prompt = self._build_system_prompt(mode="create")
 
             # AI APIを呼び出し
             messages = [
@@ -1012,152 +1071,19 @@ search_query = "検索したいキーワード"
                 self.add_to_chat(f"自動修正でもエラーが発生しました: {str(fix_error)}")
                 messagebox.showerror("エラー", f"{error_msg}\n\n自動修正も失敗しました")
     
-    def generate_command(self):
-        """ChatGPT APIを使用してコマンドを生成"""
-        user_input = self.input_text.get("1.0", tk.END).strip()
-        if not user_input:
-            messagebox.showwarning("警告", "要求を入力してください")
-            return
-        
-        # チャット履歴に追加
-        self.add_to_chat(f"ユーザー: {user_input}")
-        
-        try:
-            # システムプロンプト
-            system_prompt = f"""あなたは以下の環境向けのコマンド生成アシスタントです。
-
-**実行環境情報:**
-{self.system_info_formatted}
-
-ユーザーの要求に対して、この環境で実行できるPythonまたはPowerShellのスクリプトを生成してください。
-
-**重要な指示:**
-- ウェブ検索や外部サイトアクセスには、Pythonのwebbrowserモジュールやrequestsライブラリを使用してください
-- Google検索: https://www.google.com/search?q=検索キーワード
-- Amazon検索: https://www.amazon.co.jp/s?k=検索キーワード
-  追加オプション:
-  ・ Amazon直販のみ: &emi=AN1VRQENFRJNS
-  ・ 在庫あり: &sort=-salesrank
-  ・ 20%以上割引: &pct-off=20-
-  ・ 20-50%割引: &pct-off=20-50
-  ・ 3000円以上: &low-price=3000
-  ・ 5000円以下: &high-price=5000
-  ・ 価格帯指定: &low-price=3000&high-price=5000
-  ・ 人気順: &s=popularity-rank
-  ・ 価格安順: &s=price-asc-rank
-  ・ 価格高順: &s=price-desc-rank
-  ・ レビュー高評価順: &s=review-rank
-  ・ 新しい順: &sort=-releasedate
-- ファイル操作、データ処理、システム管理タスクに適したスクリプトを生成してください
-- 実行環境に応じた最適なコマンドやライブラリを選択してください
-- 実行不可能な要求の場合は、代替手段を提案してください
-- **必ずPythonコードのみを生成し、pipコマンドやBashコマンドを含めないでください**
-- ライブラリが必要な場合は、コメントで記載してください
-
-**環境固有の考慮事項:**
-- Linux環境: apt, yum等のパッケージマネージャーに応じたライブラリ使用
-- Windows環境: Windows固有のパス区切り文字やコマンドプロンプト対応
-- macOS環境: Homebrew等のパッケージマネージャー対応
-- パッケージマネージャー: {', '.join(self.system_info.get('package_managers', ['pip']))}
-
-以下の形式で応答してください：
-1. 簡潔な説明
-2. 実行可能なPythonコード（```pythonで囲む）
-3. 必要に応じて注意事項
-
-**コード生成例:**
-```python
-# requests, beautifulsoup4が必要です
-import requests
-from bs4 import BeautifulSoup
-
-search_query = "検索したいキーワード"
-# 実際の処理コード
-```
-
-**禁止事項:**
-- pipコマンドをコード内に含めない
-- Bashコマンドをコード内に含めない
-- 実行できないコマンドを含めない"""
-
-            # AI APIを呼び出し
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_input}
-            ]
-            
-            if self.api_type == "OpenRouter":
-                # requestsベースのOpenRouter API処理
-                api_response = self.get_openrouter_response(messages)
-                if "error" in api_response:
-                    raise Exception(api_response["error"])
-                assistant_response = api_response["content"]
-            elif self.api_type == "OpenAI":
-                # 従来のOpenAI API処理
-                response = self.client.chat.completions.create(
-                    model=self.config['model'],
-                    messages=messages,
-                    max_tokens=self.config['max_tokens'],
-                    temperature=self.config['temperature']
-                )
-                assistant_response = response.choices[0].message.content
-            else:
-                raise Exception("APIが初期化されていません")
-            self.add_to_chat(f"アシスタント: {assistant_response}")
-
-            # レスポンスからpip installが必要なライブラリを検出して自動インストール
-            self.auto_install_from_response(assistant_response)
-
-            # コマンド部分を抽出
-            command = self.extract_command(assistant_response)
-            if command:
-                self.command_display.delete("1.0", tk.END)
-                self.command_display.insert("1.0", command)
-                
-                # 履歴に保存
-                self.save_command_to_history(user_input, command, assistant_response)
-            
-        except Exception as e:
-            import traceback
-            error_detail = traceback.format_exc()
-            error_msg = f"コマンド生成に失敗しました: {str(e)}"
-            self.add_to_chat(f"エラー: {error_msg}")
-            self.add_to_chat(f"詳細: {error_detail}")
-            
-            # config.jsonの内容確認
-            self.add_to_chat(f"設定確認 - API type: {getattr(self, 'api_type', 'unknown')}")
-            if hasattr(self, 'config'):
-                config_keys = list(self.config.keys())
-                self.add_to_chat(f"設定キー: {config_keys}")
-            
-            messagebox.showerror("エラー", f"{error_msg}\n\n詳細は会話履歴を確認してください")
-        
-        # 入力フィールドをクリア
-        self.input_text.delete("1.0", tk.END)
-    
     def attempt_error_fix(self, original_request, error_message, error_detail):
         """エラー発生時にAPIに修正を依頼"""
         try:
-            fix_prompt = f"""前回のコマンド生成でエラーが発生しました。以下の情報を基に修正してください：
+            fix_prompt = f"""前回のコマンド生成でエラーが発生しました。修正してください。
 
 **元の要求:** {original_request}
 
 **発生したエラー:** {error_message}
 
-**エラー詳細:** {error_detail}
-
-**修正指示:**
-1. エラーの原因を分析してください
-2. 修正されたコマンドを生成してください
-3. エラーを回避する代替手段があれば提案してください
-
-現在のOS: {platform.system()}
-推奨言語: {"PowerShell" if platform.system() == "Windows" else "Python"}
-
-修正されたコマンドを```で囲んで提供してください。"""
+**エラー詳細:** {error_detail}"""
 
             messages = [
-                {"role": "system", "content": "あなたはエラー修正専門のアシスタントです。コマンド生成エラーを分析し、修正されたコマンドを提供してください。"},
+                {"role": "system", "content": self._build_system_prompt(mode="fix")},
                 {"role": "user", "content": fix_prompt}
             ]
             
@@ -1190,7 +1116,7 @@ search_query = "検索したいキーワード"
             if user_input:
                 user_request_line = f"\n**元のユーザー要求:** {user_input}\n"
 
-            fix_prompt = f"""以下のPythonスクリプトの実行でエラーが発生しました。修正してください：
+            fix_prompt = f"""以下のPythonスクリプトの実行でエラーが発生しました。修正してください。
 {user_request_line}
 **実行に失敗したスクリプト全文:**
 ```python
@@ -1200,20 +1126,10 @@ search_query = "検索したいキーワード"
 **発生したエラー:**
 ```
 {error_message}
-```
-
-**実行環境情報:**
-{self.system_info_formatted}
-
-**修正指示:**
-1. エラーの原因を分析してください
-2. 修正された**完全なPythonスクリプト**を生成してください（部分修正ではなく全体）
-3. 必要に応じて別のアプローチを使ってください
-
-修正されたPythonコード全体を```python で囲んで提供してください。"""
+```"""
 
             messages = [
-                {"role": "system", "content": "あなたはPythonスクリプト実行エラー修正専門のアシスタントです。実行に失敗したスクリプトを分析し、修正された完全なPythonコードを```pythonブロックで提供してください。説明は最小限にし、動作するコードを優先してください。"},
+                {"role": "system", "content": self._build_system_prompt(mode="fix")},
                 {"role": "user", "content": fix_prompt}
             ]
             

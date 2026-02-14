@@ -31,6 +31,9 @@ Harry_Final_Release/
 Harry_Final_Fixed_Release/
 Harry_Task_Focused_Release/
 
+# Installer output
+Output/
+
 # Cache
 script_cache/
 script_cache.json
